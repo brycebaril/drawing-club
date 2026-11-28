@@ -5,10 +5,7 @@ import { assignModel, unassignModel } from "@/lib/models/assignments";
 type Params = { params: Promise<{ id: string; modelId: string }> };
 
 const NOT_FOUND = { "session-not-found": "Session not found.", "model-not-found": "Model not found." } as const;
-const CONFLICT = {
-  "model-retired": "That model is retired.",
-  "session-canceled": "That session is canceled.",
-} as const;
+const CONFLICT = { "session-canceled": "That session is canceled." } as const;
 
 /** Assign a model to a session. Idempotent: 200 whether or not it was already assigned. */
 export async function PUT(request: Request, { params }: Params): Promise<NextResponse> {

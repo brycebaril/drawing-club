@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { findOpenSlotBase, pool, withSlotLock } from "./helpers";
-import { addDays, startOfDay } from "@/lib/sessions/shared";
+import { addDays, startOfDay, toDateOnly } from "@/lib/sessions/shared";
 
 /** Inserts an API key directly (same hashing as src/lib/auth/apiKey.ts) and returns the raw value. */
 async function createKey(scopes: string[]): Promise<{ raw: string; name: string }> {
@@ -154,6 +154,7 @@ interface FeedSession {
   id: string;
   legacyId: string | null;
   status: string;
+  modifiedAt: string;
   models: { id: string }[];
 }
 
@@ -196,9 +197,12 @@ test("assign is idempotent, supports several models, and unassign is idempotent"
   expect(Number(recorded.rows[0].count)).toBe(1);
 });
 
-test("retired models and canceled sessions can't be assigned; retiring keeps existing assignments", async ({
+test("retiring keeps existing assignments and doesn't block a new explicit one; canceled sessions still can't be assigned", async ({
   request,
 }) => {
+  // Robobooker's RETIRED means "stop soliciting for arbitrary bookings," not
+  // "can never work here again" — an explicit assign call (this PUT) is by
+  // construction the "special arrangement" case that semantics still allows.
   const key = await createKey(["model_booking"]);
   const sessionId = await insertSession();
   const otherSessionId = await insertSession();
@@ -212,7 +216,7 @@ test("retired models and canceled sessions can't be assigned; retiring keeps exi
   const stillAssigned = await feedSession(request, key.raw, sessionId);
   expect(stillAssigned!.models.map((m) => m.id)).toEqual([model.id]);
 
-  expect((await request.put(assignmentUrl(otherSessionId, model.id), { headers: auth(key.raw) })).status()).toBe(409);
+  expect((await request.put(assignmentUrl(otherSessionId, model.id), { headers: auth(key.raw) })).status()).toBe(200);
   expect((await request.put(assignmentUrl(canceledId, active.id), { headers: auth(key.raw) })).status()).toBe(409);
   expect((await request.delete(assignmentUrl(sessionId, model.id), { headers: auth(key.raw) })).status()).toBe(204);
 });
@@ -228,6 +232,49 @@ test("feed includes canceled sessions with legacyId and honours days", async ({ 
 
   for (const days of ["0", "121", "abc"]) {
     const response = await request.get(`/api/model-booking/sessions?days=${days}`, { headers: auth(key.raw) });
+    expect(response.status()).toBe(400);
+  }
+});
+
+test("from/to reaches past sessions days= can't, and modified-on-or-after only returns what changed since", async ({
+  request,
+}) => {
+  const key = await createKey(["model_booking"]);
+  // 5 days in the past — outside any forward-only `days` window, and far from
+  // every other spec's future-dated slot assignments, so it can't collide.
+  const start = new Date(addDays(startOfDay(new Date()), -5).getTime() + 10 * 60 * 60 * 1000);
+  const end = new Date(start.getTime() + 3 * 60 * 60 * 1000);
+  const legacyId = `e2e-past-${Date.now()}`;
+  const pastId = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO sessions (session_type, start_time, end_time, status, legacy_id) VALUES ('R', $1, $2, 'Scheduled', $3) RETURNING id`,
+      [start, end, legacyId],
+    )
+  ).rows[0].id;
+  insertedSessionIds.push(pastId);
+
+  expect(await feedSession(request, key.raw, pastId, "?days=60")).toBeUndefined();
+
+  const fromDate = toDateOnly(addDays(start, -1));
+  const toDate = toDateOnly(addDays(start, 1));
+  const viaRange = await feedSession(request, key.raw, pastId, `?from=${fromDate}&to=${toDate}`);
+  expect(viaRange).toMatchObject({ id: pastId, legacyId });
+
+  // Cursor from Postgres's own clock, not the test runner's, so there's no
+  // clock-skew risk between it and the trigger-stamped updated_at it's compared against.
+  const cursor = (await pool.query<{ now: Date }>(`SELECT now() AS now`)).rows[0].now.toISOString();
+  const rangeQuery = `?from=${fromDate}&to=${toDate}`;
+  expect(await feedSession(request, key.raw, pastId, `${rangeQuery}&modified-on-or-after=${cursor}`)).toBeUndefined();
+
+  const model = await createModel(request, key.raw, { name: "E2E ModifiedAt Model" });
+  expect((await request.put(assignmentUrl(pastId, model.id), { headers: auth(key.raw) })).status()).toBe(200);
+
+  const afterAssign = await feedSession(request, key.raw, pastId, `${rangeQuery}&modified-on-or-after=${cursor}`);
+  expect(afterAssign).toMatchObject({ id: pastId });
+  expect(new Date(afterAssign!.modifiedAt).getTime()).toBeGreaterThan(new Date(cursor).getTime());
+
+  for (const query of ["?from=2026-01-01", "?to=2026-01-01", "?from=bad&to=2026-01-02", "?modified-on-or-after=not-a-date"]) {
+    const response = await request.get(`/api/model-booking/sessions${query}`, { headers: auth(key.raw) });
     expect(response.status()).toBe(400);
   }
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUuid, parseDays, parseModelInput } from "./api";
+import { isUuid, parseDays, parseModelInput, parseModifiedSince, parseSessionWindow } from "./api";
 
 describe("isUuid", () => {
   it("accepts a UUID and rejects anything else", () => {
@@ -23,6 +23,54 @@ describe("parseDays", () => {
 
   it.each(["0", "121", "-5", "abc", "1.5"])("rejects %s", (raw) => {
     expect(parseDays(raw).ok).toBe(false);
+  });
+});
+
+describe("parseSessionWindow", () => {
+  function params(query: Record<string, string>): URLSearchParams {
+    return new URLSearchParams(query);
+  }
+
+  it("falls back to the days-based forward window when from/to are absent", () => {
+    const result = parseSessionWindow(params({}));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // 60-day default, give or take the clock ticking between these two `new Date()` calls.
+    const spanDays = (result.window.toExclusive.getTime() - result.window.from.getTime()) / 86_400_000;
+    expect(spanDays).toBeCloseTo(60, 1);
+  });
+
+  it("accepts an explicit from/to range, inclusive of the whole `to` calendar day", () => {
+    const result = parseSessionWindow(params({ from: "2026-01-01", to: "2026-01-01" }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const spanDays = (result.window.toExclusive.getTime() - result.window.from.getTime()) / 86_400_000;
+    expect(spanDays).toBe(1);
+  });
+
+  it.each([
+    ["only from given", { from: "2026-01-01" }],
+    ["only to given", { to: "2026-01-01" }],
+    ["malformed from", { from: "Jan 1 2026", to: "2026-01-02" }],
+    ["to before from", { from: "2026-01-05", to: "2026-01-01" }],
+  ])("rejects %s", (_label, query) => {
+    expect(parseSessionWindow(params(query)).ok).toBe(false);
+  });
+});
+
+describe("parseModifiedSince", () => {
+  it("defaults to null when absent or empty", () => {
+    expect(parseModifiedSince(null)).toEqual({ ok: true, value: null });
+    expect(parseModifiedSince("")).toEqual({ ok: true, value: null });
+  });
+
+  it("parses a valid ISO 8601 timestamp", () => {
+    const result = parseModifiedSince("2026-11-12T03:00:00.000Z");
+    expect(result).toEqual({ ok: true, value: new Date("2026-11-12T03:00:00.000Z") });
+  });
+
+  it("rejects an unparseable timestamp", () => {
+    expect(parseModifiedSince("not-a-date").ok).toBe(false);
   });
 });
 
