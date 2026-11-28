@@ -47,10 +47,10 @@ Keys are created by an admin of the new app at `/admin/api-keys`, and the full k
 
 | Can | Can't |
 | :--- | :--- |
-| Read upcoming sessions, canceled ones included | See or change members, bookings, tickets or payments |
+| Read any session, past or upcoming, canceled ones included | See or change members, bookings, tickets or payments |
 | Read the model roster, including contact details | Create, reschedule or cancel sessions |
 | Hire, update and retire models | Change a session's type, capacity or `modelRequired` |
-| Assign and unassign models | |
+| Assign and unassign models, retired ones included | |
 
 That's roughly the new app's Model Booker role plus roster management. Access comes only from the key's `model_booking` scope. Each key records the admin who created it, but the API doesn't re-check that person's roles or account status on each request: removing their Admin role or suspending their account leaves keys they already made working. To cut off access, an admin revokes the key at `/admin/api-keys`.
 
@@ -87,12 +87,16 @@ curl -s "$BASE/models" -H "Authorization: Bearer $KEY"
 
 ## Sessions
 
-### `GET /sessions?days=N`
+### `GET /sessions?days=N` or `GET /sessions?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Returns every session starting between now and `N` days from now, ordered by start time. `N` defaults to 60 and can be 1 to 120.
+Returns every session in the window, ordered by start time.
+
+- **`days=N`** (the default, also what you get with no query at all): every session starting between now and `N` days from now. `N` defaults to 60, 1 to 120.
+- **`from`/`to`**: every session starting on or between those two calendar dates (studio-local, `America/Vancouver`), inclusive of the whole `to` day. Use this to reach sessions that already happened — `days` only ever looks forward from now. Give both or neither; one without the other is a `400`.
 
 ```bash
 curl -s "$BASE/sessions?days=60" -H "Authorization: Bearer $KEY"
+curl -s "$BASE/sessions?from=2026-01-01&to=2026-01-31" -H "Authorization: Bearer $KEY"
 ```
 
 ```json
@@ -107,6 +111,7 @@ curl -s "$BASE/sessions?days=60" -H "Authorization: Bearer $KEY"
     "status": "Scheduled",
     "modelRequired": true,
     "seriesId": null,
+    "modifiedAt": "2026-11-12T01:00:00.000Z",
     "models": [{ "id": "1b7d…", "legacyId": "57", "name": "Jane Doe" }]
   }
 ]
@@ -118,13 +123,24 @@ curl -s "$BASE/sessions?days=60" -H "Authorization: Bearer $KEY"
 | `sessionType` | `L` Long Pose, `R` Regular, `G` Gesture, `P` Portrait, `S` Special, `X` Extra Long Pose, `Gallery` Gallery Hours, `Party` Party |
 | `modelRequired` | `false` for sessions that don't need a model (Gallery Hours, Party, or anything the studio marked that way). It's read-only through this API. |
 | `seriesId` | Groups the dates of a multi-week series, typically the same model across all of them. `null` otherwise. |
+| `modifiedAt` | When this session's own fields, or its model assignments, last changed. Use it with `modified-on-or-after` below. |
 | `models` | Sorted by name. An empty array means no model is assigned yet. |
 
 **How to read changes:** each call returns a full snapshot of the window. Poll it (every 10–15 minutes is plenty) and compare against what you have.
 
 - **Canceled sessions stay in the snapshot**, with `status: "Canceled"`.
-- **Sessions are never deleted.** A session that drops out of a later snapshot has moved out of the window, either because its start time passed or because it was rescheduled beyond `days`. It was not canceled.
-- `400` if `days` isn't a whole number from 1 to 120.
+- **Sessions are never deleted.** A session that drops out of a later snapshot has moved out of the window — the start time passed, it was rescheduled outside `days`/`from`–`to`, or (for a `from`/`to` call) it's simply before/after the range. It was not canceled.
+- `400` if `days` isn't a whole number from 1 to 120, or if `from`/`to` aren't both given as valid `YYYY-MM-DD` dates with `from` on or before `to`.
+
+### `GET /sessions?...&modified-on-or-after=<ISO 8601 timestamp>`
+
+Narrows either window to sessions whose `modifiedAt` is at or after the given instant — add it to cut down on re-fetching sessions you've already synced. Cache the timestamp from your own last successful sync (the response's own `modifiedAt` values, or just "now" when you started that sync) and send it back as this parameter next time:
+
+```bash
+curl -s "$BASE/sessions?days=120&modified-on-or-after=2026-11-27T00:00:00.000Z" -H "Authorization: Bearer $KEY"
+```
+
+This also gives you a round-trip check on your own writes: assign or unassign a model, then a feed call with a `modified-on-or-after` just before that write should include the session again, with a newer `modifiedAt`. `400` if the value isn't a parseable ISO 8601 timestamp.
 
 ## Models
 
@@ -180,7 +196,7 @@ curl -s -X PATCH "$BASE/models/$MODEL_ID" -H "Authorization: Bearer $KEY" -H "Co
   - `400`: invalid body.
   - `404`: unknown or malformed id.
   - `409`: the new `legacyId` belongs to another model.
-- **Retiring a model doesn't touch their existing assignments.** If a retired model is booked on upcoming sessions, replace them explicitly (see below). A retired model can't be newly assigned.
+- **Retiring a model doesn't touch their existing assignments**, and doesn't stop them from being assigned again. `retired` means "don't solicit this model for arbitrary bookings" (and the new app's own "pick a model" UI hides them accordingly), not "never hire again" — an explicit assign call, like a booker arranging a one-off return, always goes through regardless of `retired`.
 
 ## Assignments
 
@@ -192,7 +208,7 @@ curl -s -X PUT "$BASE/sessions/$SESSION_ID/models/$MODEL_ID" -H "Authorization: 
 
 - Returns `200` with `{ "sessionId": "…", "modelId": "…", "created": true }`. `created` is `false` if the model was already assigned, so retrying is safe.
   - `404`: unknown or malformed session or model id.
-  - `409`: the model is retired, or the session is canceled.
+  - `409`: the session is canceled. (A retired model can be assigned — see `PATCH /models/:id` above.)
 - On a new assignment the session's host (Session Manager) gets an email telling them a model was assigned.
 
 ### `DELETE /sessions/:id/models/:modelId`: unassign
@@ -207,7 +223,7 @@ curl -s -X DELETE "$BASE/sessions/$SESSION_ID/models/$MODEL_ID" -H "Authorizatio
 
 ### Replacing a model
 
-To replace a model, `PUT` the new one, then `DELETE` the old one. Assigning first means that if the new assignment fails (the model is retired, say), the session keeps its current model. There's no single "replace" call, so your updates and the Model Booker's manual changes in the new app can't overwrite each other.
+To replace a model, `PUT` the new one, then `DELETE` the old one. Assigning first means that if the new assignment fails (the session got canceled in the meantime, say), the session keeps its current model. There's no single "replace" call, so your updates and the Model Booker's manual changes in the new app can't overwrite each other.
 
 ## PHP
 
@@ -274,12 +290,31 @@ function mb_fail(string $what, int $status, $body): RuntimeException
 }
 
 /**
- * Upcoming sessions keyed by id. A session missing from a later call has moved
- * out of the window; it was not canceled (canceled ones stay, with status "Canceled").
+ * Sessions in the window, keyed by id. A session missing from a later call has
+ * moved out of the window; it was not canceled (canceled ones stay, with
+ * status "Canceled"). Pass $days for the usual forward-looking window, or
+ * $fromDate/$toDate ("YYYY-MM-DD") to reach past sessions instead.
  */
-function mb_upcoming_sessions(int $days = 60): array
+function mb_sessions(int $days = 60, ?string $fromDate = null, ?string $toDate = null): array
 {
-    [$status, $body] = mb_request('GET', "/sessions?days=$days");
+    $query = $fromDate !== null ? "from=$fromDate&to=$toDate" : "days=$days";
+    [$status, $body] = mb_request('GET', "/sessions?$query");
+    if ($status !== 200) {
+        throw mb_fail('Listing sessions', $status, $body);
+    }
+    return array_column($body, null, 'id');
+}
+
+/**
+ * Only the sessions whose modifiedAt is at or after $cursor (ISO 8601) —
+ * pass the cursor you saved from your previous sync to skip re-fetching
+ * everything that hasn't changed. $days/$fromDate/$toDate pick the window
+ * the same way mb_sessions() does.
+ */
+function mb_sessions_modified_since(string $cursor, int $days = 60, ?string $fromDate = null, ?string $toDate = null): array
+{
+    $query = $fromDate !== null ? "from=$fromDate&to=$toDate" : "days=$days";
+    [$status, $body] = mb_request('GET', "/sessions?$query&modified-on-or-after=" . rawurlencode($cursor));
     if ($status !== 200) {
         throw mb_fail('Listing sessions', $status, $body);
     }
@@ -343,8 +378,10 @@ function mb_update_model(string $modelId, array $changes): array
 }
 
 /**
- * Assigns a model to a session. Returns true if newly assigned, false if it already was.
- * Throws on 404 (unknown id) and 409 (retired model or canceled session).
+ * Assigns a model to a session (retired models included — retiring only hides
+ * a model from default pick-a-model flows, it doesn't block an explicit
+ * assign). Returns true if newly assigned, false if it already was.
+ * Throws on 404 (unknown id) and 409 (canceled session).
  */
 function mb_assign(string $sessionId, string $modelId): bool
 {
@@ -379,7 +416,7 @@ Using it:
 require 'model-booking-client.php';
 
 // Mirror upcoming sessions into your own table.
-foreach (mb_upcoming_sessions(60) as $id => $session) {
+foreach (mb_sessions(60) as $id => $session) {
     // $session['legacyId'] is your sessions.id for sessions that came from Robobooker,
     // null for sessions created in the new app. Upsert your copy keyed by $id.
     $canceled = $session['status'] === 'Canceled';

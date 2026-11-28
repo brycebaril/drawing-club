@@ -42,7 +42,6 @@ export async function assignModelAction(
 }
 
 const ASSIGN_ERRORS: Record<Extract<AssignResult, { ok: false }>["reason"], string> = {
-  "model-retired": "That model is retired.",
   "session-canceled": "That session is canceled.",
   "session-not-found": "Session or model not found.",
   "model-not-found": "Session or model not found.",

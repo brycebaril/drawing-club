@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiKeyScope } from "@/lib/auth/apiKey";
+import { addDays, parseDateOnly } from "@/lib/sessions/shared";
 import type { ModelActor, ModelInput } from "./roster";
 
 /**
@@ -38,6 +39,62 @@ export function parseDays(raw: string | null): { ok: true; days: number } | { ok
     return { ok: false, error: `days must be a whole number from 1 to ${FEED_MAX_DAYS}.` };
   }
   return { ok: true, days };
+}
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export interface SessionWindow {
+  from: Date;
+  /** Exclusive — covers every session starting up to and including the `to` calendar day. */
+  toExclusive: Date;
+}
+
+/**
+ * `from`/`to` (ORG_TIMEZONE calendar dates, YYYY-MM-DD) give the legacy
+ * system access to past sessions, not just the rolling forward-looking
+ * `days` window `getSessionFeed` originally only supported — his own
+ * proposal, since a long gap between syncs can otherwise miss sessions that
+ * were created and already happened before his next poll. `days` stays the
+ * default, back-compat convenience path when neither is given.
+ */
+export function parseSessionWindow(params: URLSearchParams): { ok: true; window: SessionWindow } | { ok: false; error: string } {
+  const fromRaw = params.get("from");
+  const toRaw = params.get("to");
+  if (fromRaw !== null || toRaw !== null) {
+    if (fromRaw === null || toRaw === null) {
+      return { ok: false, error: "from and to must both be given, as YYYY-MM-DD." };
+    }
+    if (!DATE_ONLY_RE.test(fromRaw) || !DATE_ONLY_RE.test(toRaw)) {
+      return { ok: false, error: "from and to must be YYYY-MM-DD." };
+    }
+    const from = parseDateOnly(fromRaw);
+    const toExclusive = addDays(parseDateOnly(toRaw), 1);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(toExclusive.getTime())) {
+      return { ok: false, error: "from and to must be valid calendar dates." };
+    }
+    if (from >= toExclusive) return { ok: false, error: "from must be on or before to." };
+    return { ok: true, window: { from, toExclusive } };
+  }
+
+  const parsedDays = parseDays(params.get("days"));
+  if (!parsedDays.ok) return parsedDays;
+  const now = new Date();
+  return { ok: true, window: { from: now, toExclusive: new Date(now.getTime() + parsedDays.days * 86_400_000 + 1) } };
+}
+
+/**
+ * His other proposal: a change cursor so a close-polling client only
+ * re-fetches sessions that actually moved since its last sync, instead of
+ * re-comparing the whole window every time. Backed by sessions.updated_at
+ * (migrations/1794600000000_sessions-updated-at-tracking.js).
+ */
+export function parseModifiedSince(raw: string | null): { ok: true; value: Date | null } | { ok: false; error: string } {
+  if (raw === null || raw === "") return { ok: true, value: null };
+  const value = new Date(raw);
+  if (Number.isNaN(value.getTime())) {
+    return { ok: false, error: "modified-on-or-after must be an ISO 8601 timestamp." };
+  }
+  return { ok: true, value };
 }
 
 type FieldResult = { ok: true; value: string | null } | { ok: false; error: string };

@@ -12,8 +12,21 @@ import { auditActor, type ModelActor } from "./roster";
 
 export type AssignResult =
   | { ok: true; created: boolean }
-  | { ok: false; reason: "session-not-found" | "model-not-found" | "model-retired" | "session-canceled" };
+  | { ok: false; reason: "session-not-found" | "model-not-found" | "session-canceled" };
 
+/**
+ * Retiring a model does NOT block assigning them (see roster.ts's
+ * updateModel) — per the legacy Robobooker system's own semantics
+ * (2026-11-28 integration feedback), "retired" means "stop soliciting this
+ * model for arbitrary bookings," not "can never work here again." An
+ * explicit assign call, whether from the Model Booker or the legacy
+ * tooling, is by construction the "special arrangement" case that
+ * semantics is meant to still allow. The UI-side half of this is already
+ * right without any code here: /ops/model-booking's model picker only
+ * queries `retired_at IS NULL`, so a retired model is already excluded from
+ * "pick a model" flows everywhere that matters — this function only ever
+ * guarded the rarer explicit-request path, which should succeed.
+ */
 export async function assignModel(
   sessionId: string,
   modelId: string,
@@ -22,14 +35,11 @@ export async function assignModel(
 ): Promise<AssignResult> {
   const [session, model] = await Promise.all([
     pool.query<{ status: string }>(`SELECT status FROM sessions WHERE id = $1`, [sessionId]),
-    pool.query<{ name: string; retired_at: Date | null }>(`SELECT name, retired_at FROM models WHERE id = $1`, [
-      modelId,
-    ]),
+    pool.query<{ name: string }>(`SELECT name FROM models WHERE id = $1`, [modelId]),
   ]);
   if (session.rowCount === 0) return { ok: false, reason: "session-not-found" };
   if (model.rowCount === 0) return { ok: false, reason: "model-not-found" };
   if (session.rows[0].status === "Canceled") return { ok: false, reason: "session-canceled" };
-  if (model.rows[0].retired_at !== null) return { ok: false, reason: "model-retired" };
 
   // The Model Booker's optional note is also saved as a session note (UI
   // only — an API key has no user to author it), in the same transaction as
