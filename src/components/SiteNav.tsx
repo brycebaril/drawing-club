@@ -151,13 +151,19 @@ export async function SiteNav() {
             </>
           ) : (
             <>
-              <li>
-                <Link href="/auth/login">Log in</Link>
-              </li>
               {!staticOnly && (
-                <li>
-                  <Link href="/auth/register">Sign up</Link>
-                </li>
+                // Logging in during static-only launch achieves nothing visible for an
+                // ordinary visitor (dashboard/app/* just redirect back to /), which was
+                // confusing people — staff who need /auth/login still reach it directly,
+                // since launchMode.ts never gates the route itself, only this nav link.
+                <>
+                  <li>
+                    <Link href="/auth/login">Log in</Link>
+                  </li>
+                  <li>
+                    <Link href="/auth/register">Sign up</Link>
+                  </li>
+                </>
               )}
             </>
           )}
