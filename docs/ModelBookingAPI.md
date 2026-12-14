@@ -18,7 +18,8 @@ For the developer of the legacy Robobooker system, whose tooling keeps running m
   - model `legacyId` = your `merdels.id`
   - session `legacyId` = your `sessions.id`
 
-  Sessions created in the new app after the migration have `legacyId: null`.
+  Sessions created in the new app start with `legacyId: null`. Once you've made your own copy of one, write your id onto it with [`PATCH /sessions/:id`](#patch-sessionsid-link-to-your-session).
+- **Public names.** A model's `publicName` is your `merdels.publicName`: the name members see on the schedule, in session details and at check-in. A model without one is shown by the first word of `name`.
 
 ## Staging
 
@@ -29,7 +30,7 @@ For the developer of the legacy Robobooker system, whose tooling keeps running m
 | API key | Sent to you separately, or create your own (see [Access](#access)). |
 | Email | Staging doesn't send email; messages are only logged. |
 
-**Staging gets reloaded** from newer exports from time to time. A reload regenerates every UUID, so after one, re-pull `/models` and `/sessions` and re-match your records by `legacyId`, which stays stable. Your API key survives reloads. Models or assignments you create on staging do not; the reload replaces them with whatever the export contains.
+**Staging gets reloaded** from newer exports from time to time. A reload regenerates every UUID, so after one, re-pull `/models` and `/sessions` and re-match your records by `legacyId`, which stays stable. Your API key survives reloads. Models or assignments you create on staging do not; the reload replaces them with whatever the export contains. Production is migrated once, at cutover, and its UUIDs never change after that.
 
 ## Access
 
@@ -51,6 +52,7 @@ Keys are created by an admin of the new app at `/admin/api-keys`, and the full k
 | Read the model roster, including contact details | Create, reschedule or cancel sessions |
 | Hire, update and retire models | Change a session's type, capacity or `modelRequired` |
 | Assign and unassign models, retired ones included | |
+| Link a session to your copy of it (`legacyId`) | |
 
 That's roughly the new app's Model Booker role plus roster management. Access comes only from the key's `model_booking` scope. Each key records the admin who created it, but the API doesn't re-check that person's roles or account status on each request: removing their Admin role or suspending their account leaves keys they already made working. To cut off access, an admin revokes the key at `/admin/api-keys`.
 
@@ -112,7 +114,7 @@ curl -s "$BASE/sessions?from=2026-01-01&to=2026-01-31" -H "Authorization: Bearer
     "modelRequired": true,
     "seriesId": null,
     "modifiedAt": "2026-11-12T01:00:00.000Z",
-    "models": [{ "id": "1b7d…", "legacyId": "57", "name": "Jane Doe" }]
+    "models": [{ "id": "1b7d…", "legacyId": "57", "name": "Jane Doe", "publicName": "Juniper" }]
   }
 ]
 ```
@@ -124,7 +126,7 @@ curl -s "$BASE/sessions?from=2026-01-01&to=2026-01-31" -H "Authorization: Bearer
 | `modelRequired` | `false` for sessions that don't need a model (Gallery Hours, Party, or anything the studio marked that way). It's read-only through this API. |
 | `seriesId` | Groups the dates of a multi-week series, typically the same model across all of them. `null` otherwise. |
 | `modifiedAt` | When this session's own fields, or its model assignments, last changed. Use it with `modified-on-or-after` below. |
-| `models` | Sorted by name. An empty array means no model is assigned yet. |
+| `models` | Sorted by `name`. Each has `id`, `legacyId`, `name` and `publicName`. An empty array means no model is assigned yet. |
 
 **How to read changes:** each call returns a full snapshot of the window. Poll it (every 10–15 minutes is plenty) and compare against what you have.
 
@@ -142,6 +144,30 @@ curl -s "$BASE/sessions?days=120&modified-on-or-after=2026-11-27T00:00:00.000Z" 
 
 This also gives you a round-trip check on your own writes: assign or unassign a model, then a feed call with a `modified-on-or-after` just before that write should include the session again, with a newer `modifiedAt`. `400` if the value isn't a parseable ISO 8601 timestamp.
 
+### `PATCH /sessions/:id`: link to your session
+
+Writes your `sessions.id` onto one of our sessions as its `legacyId`, the same way you set `legacyId` on a model.
+
+```bash
+curl -s -X PATCH "$BASE/sessions/$SESSION_ID" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"legacyId": "3170"}'
+```
+
+- `legacyId` is required and is the only field: a string, an integer, or `null` to unlink. Unlike the rest of this API, any other field is a `400`, since nothing else about a session can be changed here.
+- Returns `200` with the session, in the same shape as the feed. Writing the value it already has changes nothing and also returns `200`, so retrying is safe.
+  - `400`: invalid body.
+  - `404`: unknown or malformed id.
+  - `409`: another session already has that `legacyId`.
+- Works on canceled sessions too.
+- A change updates the session's `modifiedAt`, so it comes back in your next `modified-on-or-after` call.
+
+### Keeping sessions in sync
+
+- **Match by `legacyId` first.** Sessions migrated from Robobooker already have it.
+- **For a session with `legacyId: null`** (created in the new app), look for your session at the same start time. If you have one, link it with `PATCH /sessions/:id`; if not, create yours, then link it.
+- **Links survive staging reloads.** A reload imports your export, where your copy has the same `sessions.id`, so the reloaded session comes back with that `legacyId`. In production our ids never change, so keeping our `id` on your side works too.
+- **One trap when matching by time:** when an admin edits a recurring schedule, the new app cancels the affected sessions and creates replacements, often at the same start times. The replacements start with `legacyId: null` and no models assigned. So a slot can hold a canceled session and a scheduled one at the same time; the scheduled one is the live session.
+
 ## Models
 
 Model shape:
@@ -151,6 +177,7 @@ Model shape:
   "id": "1b7d…",
   "legacyId": "57",
   "name": "Jane Doe",
+  "publicName": "Juniper",
   "email": "jane@example.com",
   "phone": "604-555-0100",
   "retired": false,
@@ -158,7 +185,7 @@ Model shape:
 }
 ```
 
-Contact details are private to the Model Booker and admins in the new app; they're never shown to members.
+Contact details are private to the Model Booker and admins in the new app; they're never shown to members. Neither is `name`: only the Model Booking and payout screens show it. Everywhere else, including the host's "model assigned" email, shows `publicName`, or the first word of `name` for a model without one.
 
 ### `GET /models`
 
@@ -168,10 +195,10 @@ The full roster, retired models included, sorted by name.
 
 ```bash
 curl -s -X POST "$BASE/models" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"legacyId": "212", "name": "Jane Doe", "email": "jane@example.com", "phone": "604-555-0100"}'
+  -d '{"legacyId": "212", "name": "Jane Doe", "publicName": "Juniper", "email": "jane@example.com", "phone": "604-555-0100"}'
 ```
 
-- `name` is required. `legacyId`, `email` and `phone` are optional. `legacyId` can be a string or an integer.
+- `name` is required. `legacyId`, `publicName`, `email` and `phone` are optional. `legacyId` can be a string or an integer.
 - Returns `201` with the model.
   - `400`: a missing or blank `name`, a wrong type, a field over 255 characters, or a body that isn't JSON.
   - `409`: another model already has that `legacyId`.
@@ -180,7 +207,7 @@ curl -s -X POST "$BASE/models" -H "Authorization: Bearer $KEY" -H "Content-Type:
 
 ### `PATCH /models/:id`: update or retire
 
-Send only the fields you're changing: `name`, `email`, `phone`, `legacyId`, `retired`.
+Send only the fields you're changing: `name`, `publicName`, `email`, `phone`, `legacyId`, `retired`.
 
 ```bash
 # update contact info
@@ -346,11 +373,12 @@ function mb_find_model_by_legacy_id($legacyId): ?array
  * Hires a model. Pass your merdels.id as $legacyId: then a retried call returns
  * the model the first call created instead of making a duplicate.
  */
-function mb_hire_model($legacyId, string $name, ?string $email = null, ?string $phone = null): array
+function mb_hire_model($legacyId, string $name, ?string $email = null, ?string $phone = null, ?string $publicName = null): array
 {
     [$status, $body] = mb_request('POST', '/models', [
         'legacyId' => (string) $legacyId,
         'name' => $name,
+        'publicName' => $publicName,
         'email' => $email,
         'phone' => $phone,
     ]);
@@ -365,7 +393,7 @@ function mb_hire_model($legacyId, string $name, ?string $email = null, ?string $
 }
 
 /**
- * Updates a model. $changes holds any of name, email, phone, legacyId, retired,
+ * Updates a model. $changes holds any of name, publicName, email, phone, legacyId, retired,
  * e.g. ['email' => 'new@example.com'] or ['retired' => true]. Returns the updated model.
  */
 function mb_update_model(string $modelId, array $changes): array
@@ -401,6 +429,22 @@ function mb_unassign(string $sessionId, string $modelId): void
     }
 }
 
+/**
+ * Links one of our sessions to yours by writing your sessions.id onto it as its
+ * legacyId (null unlinks). Safe to retry. Returns the session.
+ * Throws on 404 (unknown id) and 409 (another session already has that legacyId).
+ */
+function mb_link_session(string $sessionId, $legacyId): array
+{
+    [$status, $body] = mb_request('PATCH', "/sessions/$sessionId", [
+        'legacyId' => $legacyId === null ? null : (string) $legacyId,
+    ]);
+    if ($status !== 200) {
+        throw mb_fail('Linking session', $status, $body);
+    }
+    return $body;
+}
+
 /** Swaps one model for another. Assigns first, so if that fails the session keeps its model. */
 function mb_replace(string $sessionId, string $oldModelId, string $newModelId): void
 {
@@ -417,14 +461,19 @@ require 'model-booking-client.php';
 
 // Mirror upcoming sessions into your own table.
 foreach (mb_sessions(60) as $id => $session) {
-    // $session['legacyId'] is your sessions.id for sessions that came from Robobooker,
-    // null for sessions created in the new app. Upsert your copy keyed by $id.
+    // $session['legacyId'] is your sessions.id: set by the migration, or by you with
+    // mb_link_session(). null means a session created in the new app that you haven't linked.
+    // your_session_at() and your_create_session() stand for your own code.
+    if ($session['legacyId'] === null && $session['status'] === 'Scheduled') {
+        $mySessionId = your_session_at($session['startTime']) ?? your_create_session($session);
+        mb_link_session($id, $mySessionId);
+    }
     $canceled = $session['status'] === 'Canceled';
     $assignedModelIds = array_column($session['models'], 'id');
 }
 
 // Hire (212 is your merdels.id), book, swap and retire.
-$jane = mb_hire_model(212, 'Jane Doe', 'jane@example.com', '604-555-0100');
+$jane = mb_hire_model(212, 'Jane Doe', 'jane@example.com', '604-555-0100', 'Juniper');
 mb_assign($sessionId, $jane['id']);
 mb_replace($sessionId, $jane['id'], $otherModelId);
 mb_update_model($jane['id'], ['retired' => true]);

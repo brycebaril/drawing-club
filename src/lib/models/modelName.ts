@@ -1,28 +1,16 @@
 /**
- * Models' full names (including last name) only belong on the two screens
- * that actually need them to do the job: Model Booking (coordinates models
- * directly, src/app/ops/model-booking/*) and payment/payout surfaces (a real
- * e-transfer needs a real name — src/lib/ops/payouts.ts, /ops/financials).
- * Both read `models.name` raw and never call this module — this is
- * deliberately screen-based, not role-based: an ADMIN sees first-name-only
- * on the schedule and check-in same as everyone else, and only sees the
- * full name by being on one of those two specific screens.
+ * What a model is called outside the two screens that need their real name:
+ * their studio name (`public_name`, Robobooker's merdels.publicName), else
+ * their first name. Their real name stays confidential.
+ *
+ * Model Booking (src/app/ops/model-booking/*) and payment/payout surfaces
+ * (src/lib/ops/payouts.ts, /ops/financials — an e-transfer needs a real name)
+ * read `models.name` raw. Everywhere else (schedule, session details,
+ * check-in, the admin sessions list, the host's assignment email) uses this.
+ * It's screen-based, not role-based: an ADMIN sees the studio name on the
+ * schedule like everyone else.
+ *
+ * SQL, not JS, because those queries aggregate names with string_agg/json_agg.
+ * Expects the models table aliased as `m`.
  */
-
-/** First name only, e.g. "Jane Doe" -> "Jane". */
-export function truncateModelName(fullName: string): string {
-  return fullName.split(" ")[0];
-}
-
-/**
- * Applies truncateModelName to a comma-joined multi-model string (this
- * app's string_agg(m.name, ', ') aggregate shape). Passes through null
- * unchanged (no model assigned yet).
- */
-export function displayModelNames(names: string | null): string | null {
-  if (!names) return names;
-  return names
-    .split(", ")
-    .map(truncateModelName)
-    .join(", ");
-}
+export const MODEL_PUBLIC_NAME_SQL = "COALESCE(m.public_name, split_part(m.name, ' ', 1))";

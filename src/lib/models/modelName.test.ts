@@ -1,26 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { displayModelNames, truncateModelName } from "./modelName";
+import { pool } from "@/lib/db/pool";
+import { MODEL_PUBLIC_NAME_SQL } from "./modelName";
 
-describe("truncateModelName", () => {
-  it("keeps only the first name", () => {
-    expect(truncateModelName("Jane Doe")).toBe("Jane");
-  });
-
-  it("passes through a single-word name unchanged", () => {
-    expect(truncateModelName("Jane")).toBe("Jane");
-  });
-});
-
-describe("displayModelNames", () => {
-  it("returns null unchanged", () => {
-    expect(displayModelNames(null)).toBeNull();
-  });
-
-  it("truncates each name in a comma-joined multi-model string", () => {
-    expect(displayModelNames("Jane Doe, John Smith")).toBe("Jane, John");
-  });
-
-  it("passes a single-word name through unchanged", () => {
-    expect(displayModelNames("Cher")).toBe("Cher");
+describe("MODEL_PUBLIC_NAME_SQL", () => {
+  it("is the model's studio name, or their first name when they have none", async () => {
+    const result = await pool.query<{ shown: string }>(
+      `SELECT ${MODEL_PUBLIC_NAME_SQL} AS shown
+       FROM (VALUES (1, 'Jane Doe', 'Savannah'), (2, 'John Smith', NULL), (3, 'Cher', NULL)) AS m(n, name, public_name)
+       ORDER BY n`,
+    );
+    expect(result.rows.map((row) => row.shown)).toEqual(["Savannah", "John", "Cher"]);
   });
 });

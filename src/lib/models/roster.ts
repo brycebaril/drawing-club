@@ -17,6 +17,7 @@ export interface ModelRecord {
   id: string;
   legacyId: string | null;
   name: string;
+  publicName: string | null;
   email: string | null;
   phone: string | null;
   retired: boolean;
@@ -26,6 +27,7 @@ export interface ModelRecord {
 export interface ModelInput {
   legacyId?: string | null;
   name?: string;
+  publicName?: string | null;
   email?: string | null;
   phone?: string | null;
   retired?: boolean;
@@ -35,21 +37,29 @@ interface ModelRow {
   id: string;
   legacy_id: string | null;
   name: string;
+  public_name: string | null;
   email: string | null;
   phone: string | null;
   retired_at: Date | null;
 }
 
-const MODEL_COLUMNS = "id, legacy_id, name, email, phone, retired_at";
+const MODEL_COLUMNS = "id, legacy_id, name, public_name, email, phone, retired_at";
 
 // ModelInput field -> models column. Column names are fixed literals, never input.
-const INFO_COLUMNS = { legacyId: "legacy_id", name: "name", email: "email", phone: "phone" } as const;
+const INFO_COLUMNS = {
+  legacyId: "legacy_id",
+  name: "name",
+  publicName: "public_name",
+  email: "email",
+  phone: "phone",
+} as const;
 
 function toRecord(row: ModelRow): ModelRecord {
   return {
     id: row.id,
     legacyId: row.legacy_id,
     name: row.name,
+    publicName: row.public_name,
     email: row.email,
     phone: row.phone,
     retired: row.retired_at !== null,
@@ -81,8 +91,8 @@ export async function createModel(
   try {
     await client.query("BEGIN");
     const result = await client.query<ModelRow>(
-      `INSERT INTO models (legacy_id, name, email, phone) VALUES ($1, $2, $3, $4) RETURNING ${MODEL_COLUMNS}`,
-      [input.legacyId ?? null, input.name, input.email ?? null, input.phone ?? null],
+      `INSERT INTO models (legacy_id, name, public_name, email, phone) VALUES ($1, $2, $3, $4, $5) RETURNING ${MODEL_COLUMNS}`,
+      [input.legacyId ?? null, input.name, input.publicName ?? null, input.email ?? null, input.phone ?? null],
     );
     const row = result.rows[0];
     const { actorId, metadata } = auditActor(actor);
