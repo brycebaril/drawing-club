@@ -14,7 +14,7 @@ import { Modal } from "./Modal";
 import { SiteNav } from "@/components/SiteNav";
 import { cellHref, formatFullDateTime, formatOpensDate, formatWeekRange, sessionTypeInfo, type GridCellData } from "./scheduleTypes";
 import { NextSessionCallout } from "./NextSessionCallout";
-import { displayModelNames } from "@/lib/models/modelName";
+import { MODEL_PUBLIC_NAME_SQL } from "@/lib/models/modelName";
 import { memberLabel } from "@/lib/users/memberLabel";
 import { getAvailableTicketCount } from "@/lib/payments/passes";
 
@@ -95,7 +95,7 @@ export default async function SchedulePage({
        SELECT session_id, count(*) AS booked_count FROM passes WHERE status = 'Used' GROUP BY session_id
      ) bc ON bc.session_id = s.id
      LEFT JOIN (
-       SELECT smm.session_id, string_agg(m.name, ', ') AS model_names
+       SELECT smm.session_id, string_agg(${MODEL_PUBLIC_NAME_SQL}, ', ') AS model_names
        FROM session_model_mapping smm JOIN models m ON m.id = smm.model_id
        GROUP BY smm.session_id
      ) mn ON mn.session_id = s.id
@@ -128,7 +128,7 @@ export default async function SchedulePage({
          SELECT session_id, count(*) AS booked_count FROM passes WHERE status = 'Used' GROUP BY session_id
        ) bc ON bc.session_id = s.id
        LEFT JOIN (
-         SELECT smm.session_id, string_agg(m.name, ', ') AS model_names
+         SELECT smm.session_id, string_agg(${MODEL_PUBLIC_NAME_SQL}, ', ') AS model_names
          FROM session_model_mapping smm JOIN models m ON m.id = smm.model_id
          GROUP BY smm.session_id
        ) mn ON mn.session_id = s.id
@@ -207,7 +207,7 @@ export default async function SchedulePage({
         hostUsername: s.host_username,
         hostDisplayName: s.host_display_name,
         modelRequired: s.model_required,
-        modelNames: displayModelNames(s.model_names),
+        modelNames: s.model_names,
         bookedCount: s.booked_count,
         maxCapacity: s.max_capacity,
         isTicketed: s.is_ticketed,
@@ -373,7 +373,7 @@ export default async function SchedulePage({
               />
             ) : (
               <SessionDetailsPanel
-                session={{ ...selectedSession, model_names: displayModelNames(selectedSession.model_names) }}
+                session={selectedSession}
                 status={statusFor(selectedSession)}
                 needsModel={selectedSession.model_required && !selectedSession.has_model}
                 bookingError={bookingError}

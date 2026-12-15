@@ -13,6 +13,7 @@ interface LegacyModelRow {
   LastName: string;
   EMail: string;
   Phone: string | null;
+  publicName: string | null;
 }
 
 /** legacy merdels.id -> migrated models.id, needed by the sessions migration
@@ -23,7 +24,7 @@ export async function migrateModels(client: PoolClient): Promise<MigrationReport
   const report = emptyReport("models");
 
   const rows = await legacyQuery<(LegacyModelRow & RowDataPacket)[]>(
-    `SELECT id, FirstName, LastName, EMail, Phone FROM merdels WHERE id NOT IN (?, ?)`,
+    `SELECT id, FirstName, LastName, EMail, Phone, publicName FROM merdels WHERE id NOT IN (?, ?)`,
     SENTINEL_MODEL_IDS,
   );
 
@@ -49,8 +50,8 @@ export async function migrateModels(client: PoolClient): Promise<MigrationReport
     const name = [row.FirstName, row.LastName].filter(Boolean).join(" ").trim() || row.LastName;
 
     const result = await client.query<{ id: string }>(
-      `INSERT INTO models (legacy_id, name, email, phone) VALUES ($1, $2, $3, $4) RETURNING id`,
-      [String(row.id), name, row.EMail.trim() || null, row.Phone?.trim() || null],
+      `INSERT INTO models (legacy_id, name, public_name, email, phone) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [String(row.id), name, row.publicName?.trim() || null, row.EMail.trim() || null, row.Phone?.trim() || null],
     );
     legacyModelIdToNewId.set(row.id, result.rows[0].id);
     report.migrated += 1;

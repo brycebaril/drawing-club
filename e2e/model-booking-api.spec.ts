@@ -21,7 +21,7 @@ const auth = (raw: string) => ({ Authorization: `Bearer ${raw}` });
 async function createModel(request: APIRequestContext, raw: string, body: Record<string, unknown>) {
   const response = await request.post("/api/model-booking/models", { headers: auth(raw), data: body });
   expect(response.status()).toBe(201);
-  return (await response.json()) as { id: string; legacyId: string | null; name: string };
+  return (await response.json()) as { id: string; legacyId: string | null; name: string; publicName: string | null };
 }
 
 test("requests without a key get 401, keys without model_booking get 403", async ({ request }) => {
@@ -289,8 +289,56 @@ test("bad session/model ids are 404", async ({ request }) => {
     await request.put(assignmentUrl("not-a-uuid", model.id), { headers: auth(key.raw) }),
     await request.put(assignmentUrl(randomUUID(), model.id), { headers: auth(key.raw) }),
     await request.delete(assignmentUrl(sessionId, randomUUID()), { headers: auth(key.raw) }),
+    await request.patch("/api/model-booking/sessions/not-a-uuid", { headers: auth(key.raw), data: { legacyId: "1" } }),
+    await request.patch(`/api/model-booking/sessions/${randomUUID()}`, { headers: auth(key.raw), data: { legacyId: "1" } }),
   ]) {
     expect(response.status()).toBe(404);
     expect(await response.json()).toHaveProperty("error");
   }
+});
+
+test("publicName is stored, carried in the feed's models, and can be cleared", async ({ request }) => {
+  const key = await createKey(["model_booking"]);
+  const model = await createModel(request, key.raw, { name: "E2E Real Name", publicName: "E2E Studio Name" });
+  expect(model.publicName).toBe("E2E Studio Name");
+
+  const sessionId = await insertSession();
+  expect((await request.put(assignmentUrl(sessionId, model.id), { headers: auth(key.raw) })).status()).toBe(200);
+  expect((await feedSession(request, key.raw, sessionId))!.models).toEqual([
+    { id: model.id, legacyId: null, name: "E2E Real Name", publicName: "E2E Studio Name" },
+  ]);
+
+  const cleared = await request.patch(`/api/model-booking/models/${model.id}`, {
+    headers: auth(key.raw),
+    data: { publicName: "" },
+  });
+  expect((await cleared.json()).publicName).toBeNull();
+});
+
+test("a session's legacyId can be set and cleared, audit-logged once per real change; a duplicate is 409", async ({
+  request,
+}) => {
+  const key = await createKey(["model_booking"]);
+  const sessionId = await insertSession({ status: "Canceled", dayOffset: 46 });
+  const otherId = await insertSession({ status: "Canceled", dayOffset: 47 });
+  const legacyId = `e2e-link-${Date.now()}`;
+  const link = (id: string, data: unknown) =>
+    request.patch(`/api/model-booking/sessions/${id}`, { headers: auth(key.raw), data });
+
+  const linked = await link(sessionId, { legacyId });
+  expect(linked.status()).toBe(200);
+  expect(await linked.json()).toMatchObject({ id: sessionId, legacyId, status: "Canceled" });
+  expect(await feedSession(request, key.raw, sessionId)).toMatchObject({ legacyId });
+  expect((await link(sessionId, { legacyId })).status()).toBe(200);
+
+  expect((await link(otherId, { legacyId })).status()).toBe(409);
+  expect((await link(otherId, { legacyId: "1", startTime: new Date().toISOString() })).status()).toBe(400);
+
+  const audited = await pool.query<{ count: string }>(
+    `SELECT count(*) FROM system_audit_logs WHERE action_type = 'SESSION_LEGACY_ID_UPDATED' AND metadata->>'sessionId' = $1`,
+    [sessionId],
+  );
+  expect(Number(audited.rows[0].count)).toBe(1);
+
+  expect(await (await link(sessionId, { legacyId: null })).json()).toMatchObject({ legacyId: null });
 });

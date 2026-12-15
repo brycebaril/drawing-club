@@ -9,7 +9,7 @@ import { slotFor, startOfDay, addDays, dayIndex, toDateOnly, parseDateOnly } fro
 import { SessionCalendarGrid, type OccupiedCell } from "./SessionCalendarGrid";
 import { ORG_TIMEZONE } from "@/lib/org";
 import { memberLabel } from "@/lib/users/memberLabel";
-import { truncateModelName } from "@/lib/models/modelName";
+import { MODEL_PUBLIC_NAME_SQL } from "@/lib/models/modelName";
 
 interface SessionRow {
   id: string;
@@ -96,7 +96,7 @@ export default async function AdminSessionsPage({
               u.username AS host_username, u.display_name AS host_display_name, s.recurrence_rule_id, s.series_id,
               s.model_required,
               (SELECT count(*) FROM passes p WHERE p.session_id = s.id AND p.status = 'Used') AS booked_count,
-              (SELECT COALESCE(json_agg(m.name ORDER BY m.name), '[]'::json)
+              (SELECT COALESCE(json_agg(${MODEL_PUBLIC_NAME_SQL} ORDER BY m.name), '[]'::json)
                  FROM session_model_mapping smm JOIN models m ON m.id = smm.model_id
                  WHERE smm.session_id = s.id) AS model_names,
               count(*) OVER() AS total_count
@@ -263,7 +263,7 @@ export default async function AdminSessionsPage({
                 {!row.model_required ? (
                   "Not required"
                 ) : row.model_names.length > 0 ? (
-                  row.model_names.map(truncateModelName).join(", ")
+                  row.model_names.join(", ")
                 ) : (
                   <Link href={`/admin/sessions/${row.id}`}>Needs a model</Link>
                 )}

@@ -3,7 +3,7 @@
 import { pool } from "@/lib/db/pool";
 import { requireOpsRole } from "@/lib/auth/requireOpsRole";
 import { requireCheckInAccess } from "./access";
-import { displayModelNames } from "@/lib/models/modelName";
+import { MODEL_PUBLIC_NAME_SQL } from "@/lib/models/modelName";
 
 export interface CheckInSessionSummary {
   id: string;
@@ -75,7 +75,7 @@ export async function getCheckInRoster(sessionId: string): Promise<CheckInRoster
     // every assigned model this same way), and check-in previously silently
     // dropped every model past the first from view.
     pool.query<{ names: string | null }>(
-      `SELECT string_agg(m.name, ', ' ORDER BY m.name) AS names FROM session_model_mapping smm JOIN models m ON m.id = smm.model_id WHERE smm.session_id = $1`,
+      `SELECT string_agg(${MODEL_PUBLIC_NAME_SQL}, ', ' ORDER BY m.name) AS names FROM session_model_mapping smm JOIN models m ON m.id = smm.model_id WHERE smm.session_id = $1`,
       [sessionId],
     ),
     isSeries
@@ -201,7 +201,7 @@ export async function getCheckInRoster(sessionId: string): Promise<CheckInRoster
       hostDisplayName: sessionRow.hostDisplayName,
       isSeries,
     },
-    modelNames: displayModelNames(modelResult.rows[0]?.names ?? null),
+    modelNames: modelResult.rows[0]?.names ?? null,
     roster,
     viewerEmail: viewerResult.rows[0]?.email ?? "",
     notes: notesResult.rows.map((n) => ({

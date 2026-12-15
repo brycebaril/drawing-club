@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUuid, parseDays, parseModelInput, parseModifiedSince, parseSessionWindow } from "./api";
+import { isUuid, parseDays, parseModelInput, parseModifiedSince, parseSessionInput, parseSessionWindow } from "./api";
 
 describe("isUuid", () => {
   it("accepts a UUID and rejects anything else", () => {
@@ -82,6 +82,15 @@ describe("parseModelInput (create)", () => {
     });
   });
 
+  it("takes publicName like any other optional text field", () => {
+    expect(parseModelInput({ name: "Jane Doe", publicName: " Savannah " }, "create")).toEqual({
+      ok: true,
+      input: { name: "Jane Doe", publicName: "Savannah" },
+    });
+    expect(parseModelInput({ publicName: "" }, "update")).toEqual({ ok: true, input: { publicName: null } });
+    expect(parseModelInput({ name: "X", publicName: 7 }, "create").ok).toBe(false);
+  });
+
   it("accepts an integer legacyId and stores it as a string", () => {
     expect(parseModelInput({ legacyId: 57, name: "X" }, "create")).toEqual({
       ok: true,
@@ -119,5 +128,23 @@ describe("parseModelInput (update)", () => {
     ["blank name", { name: "" }],
   ])("rejects %s", (_label, body) => {
     expect(parseModelInput(body, "update").ok).toBe(false);
+  });
+});
+
+describe("parseSessionInput", () => {
+  it("takes legacyId as a string, an integer, or null", () => {
+    expect(parseSessionInput({ legacyId: " 2811 " })).toEqual({ ok: true, input: { legacyId: "2811" } });
+    expect(parseSessionInput({ legacyId: 2811 })).toEqual({ ok: true, input: { legacyId: "2811" } });
+    expect(parseSessionInput({ legacyId: null })).toEqual({ ok: true, input: { legacyId: null } });
+  });
+
+  it.each([
+    ["no legacyId", {}],
+    ["any other field", { legacyId: "1", startTime: "2026-12-20T18:00:00Z" }],
+    ["a non-text legacyId", { legacyId: true }],
+    ["a 256-char legacyId", { legacyId: "x".repeat(256) }],
+    ["a non-object body", []],
+  ])("rejects %s", (_label, body) => {
+    expect(parseSessionInput(body).ok).toBe(false);
   });
 });
