@@ -157,10 +157,12 @@ test("the /ops/check-in overview list is host-scoped for a non-privileged VOL_HO
   await expect(page.getByText(otherDescription)).toHaveCount(0);
 });
 
-test("check-in shows every model assigned to a session, not just the first", async ({ page }) => {
+test("check-in shows every model assigned to a session by studio name, never a real name", async ({ page }) => {
   // Regression test: getCheckInRoster used to query model names with
   // LIMIT 1, silently dropping any model past the first from view — this
-  // pins the fix (string_agg over every session_model_mapping row).
+  // pins the fix (string_agg over every session_model_mapping row). Model
+  // one has a studio name (shown instead of their real one); model two has
+  // none, so falls back to first name.
   const startTime = new Date(Date.now() + 56 * 60 * 60 * 1000);
   const sessionId = await createOneOffSessionAsAdmin(page, {
     description: `checkin-multimodel-test-${Date.now()}`,
@@ -177,9 +179,10 @@ test("check-in shows every model assigned to a session, not just the first", asy
   // distinct models down to an indistinguishable truncated string.
   const modelOneName = `AlphaE2E${Date.now()}`;
   const modelTwoName = `BetaE2E${Date.now()}`;
+  const modelOneStudioName = `StudioE2E${Date.now()}`;
   const modelOne = await pool.query<{ id: string }>(
-    `INSERT INTO models (name, email) VALUES ($1, 'a@example.test') RETURNING id`,
-    [modelOneName],
+    `INSERT INTO models (name, public_name, email) VALUES ($1, $2, 'a@example.test') RETURNING id`,
+    [modelOneName, modelOneStudioName],
   );
   const modelTwo = await pool.query<{ id: string }>(
     `INSERT INTO models (name, email) VALUES ($1, 'b@example.test') RETURNING id`,
@@ -193,7 +196,8 @@ test("check-in shows every model assigned to a session, not just the first", asy
 
   await loginAsUser(page, host);
   await page.goto(`/ops/check-in/${sessionId}`);
-  await expect(page.getByText(new RegExp(`Model: ${modelOneName}, ${modelTwoName}`))).toBeVisible();
+  await expect(page.getByText(new RegExp(`Model: ${modelOneStudioName}, ${modelTwoName}`))).toBeVisible();
+  await expect(page.getByText(modelOneName)).toHaveCount(0);
 });
 
 test("a host with a session today sees the check-in CTA banner everywhere except that session's own check-in page", async ({

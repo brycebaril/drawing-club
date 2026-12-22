@@ -133,7 +133,7 @@ export function parseModelInput(
     return { ok: false, error: "name is required." };
   }
 
-  for (const field of ["legacyId", "email", "phone"] as const) {
+  for (const field of ["legacyId", "publicName", "email", "phone"] as const) {
     if (raw[field] === undefined) continue;
     const parsed = parseNullableText(field, raw[field], field === "legacyId");
     if (!parsed.ok) return parsed;
@@ -147,4 +147,24 @@ export function parseModelInput(
   }
 
   return { ok: true, input };
+}
+
+/**
+ * PATCH /sessions/:id only ever takes legacyId: he links his copy of one of
+ * our sessions to it. Anything else (times, type, status) is ours to change,
+ * so another field is a 400 rather than silently ignored.
+ */
+export function parseSessionInput(
+  body: unknown,
+): { ok: true; input: { legacyId: string | null } } | { ok: false; error: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: "Body must be a JSON object." };
+  }
+  const raw = body as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== "legacyId") || raw.legacyId === undefined) {
+    return { ok: false, error: "Body must be exactly { legacyId }; nothing else about a session can be changed here." };
+  }
+  const parsed = parseNullableText("legacyId", raw.legacyId, true);
+  if (!parsed.ok) return parsed;
+  return { ok: true, input: { legacyId: parsed.value } };
 }

@@ -2,6 +2,7 @@ import { pool } from "@/lib/db/pool";
 import { writeAuditLog } from "@/lib/audit/log";
 import { sendEmail } from "@/lib/email/sender";
 import { auditActor, type ModelActor } from "./roster";
+import { MODEL_PUBLIC_NAME_SQL } from "./modelName";
 
 /**
  * Session <-> model assignment, shared by /ops/model-booking's Server Actions
@@ -35,7 +36,8 @@ export async function assignModel(
 ): Promise<AssignResult> {
   const [session, model] = await Promise.all([
     pool.query<{ status: string }>(`SELECT status FROM sessions WHERE id = $1`, [sessionId]),
-    pool.query<{ name: string }>(`SELECT name FROM models WHERE id = $1`, [modelId]),
+    // The host only needs the studio name; the real one stays with Model Booking.
+    pool.query<{ name: string }>(`SELECT ${MODEL_PUBLIC_NAME_SQL} AS name FROM models m WHERE id = $1`, [modelId]),
   ]);
   if (session.rowCount === 0) return { ok: false, reason: "session-not-found" };
   if (model.rowCount === 0) return { ok: false, reason: "model-not-found" };

@@ -16,9 +16,9 @@ interface SessionInfo {
   host_display_name: string | null;
   booked_count: number;
   is_ticketed: boolean;
-  /** Already privacy-truncated to first name(s) via displayModelNames() —
+  /** Studio names via MODEL_PUBLIC_NAME_SQL (src/lib/models/modelName.ts) —
    * this modal isn't the model-booking or payment screen, so it must never
-   * receive/render a full last name. */
+   * receive/render a model's real name. */
   model_names: string | null;
 }
 
