@@ -14,6 +14,7 @@ interface LegacyModelRow {
   EMail: string;
   Phone: string | null;
   publicName: string | null;
+  Retired: number;
 }
 
 /** legacy merdels.id -> migrated models.id, needed by the sessions migration
@@ -24,7 +25,7 @@ export async function migrateModels(client: PoolClient): Promise<MigrationReport
   const report = emptyReport("models");
 
   const rows = await legacyQuery<(LegacyModelRow & RowDataPacket)[]>(
-    `SELECT id, FirstName, LastName, EMail, Phone, publicName FROM merdels WHERE id NOT IN (?, ?)`,
+    `SELECT id, FirstName, LastName, EMail, Phone, publicName, Retired FROM merdels WHERE id NOT IN (?, ?)`,
     SENTINEL_MODEL_IDS,
   );
 
@@ -49,9 +50,12 @@ export async function migrateModels(client: PoolClient): Promise<MigrationReport
 
     const name = [row.FirstName, row.LastName].filter(Boolean).join(" ").trim() || row.LastName;
 
+    // Robobooker's Retired means "stop soliciting", which is what our
+    // retired_at means too. Legacy has no retirement date, so it's the run's.
     const result = await client.query<{ id: string }>(
-      `INSERT INTO models (legacy_id, name, public_name, email, phone) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [String(row.id), name, row.publicName?.trim() || null, row.EMail.trim() || null, row.Phone?.trim() || null],
+      `INSERT INTO models (legacy_id, name, public_name, email, phone, retired_at)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END) RETURNING id`,
+      [String(row.id), name, row.publicName?.trim() || null, row.EMail.trim() || null, row.Phone?.trim() || null, Number(row.Retired) === 1],
     );
     legacyModelIdToNewId.set(row.id, result.rows[0].id);
     report.migrated += 1;
